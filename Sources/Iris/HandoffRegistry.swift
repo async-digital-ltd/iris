@@ -47,6 +47,12 @@ public final class HandoffRegistry<Route: Hashable & Sendable, Intent: Sendable 
         store[route]
     }
 
+    /// Removes the handoff registered for this route, if any, so a baton
+    /// that was never claimed cannot reach a later mount of the route.
+    func remove(for route: Route) {
+        store.removeValue(forKey: route)
+    }
+
     /// Removes an entry only if it still points at the same handoff instance.
     /// Prevents the auto-clean callback from removing a freshly registered
     /// replacement that landed while the callback was dispatching back to

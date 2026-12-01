@@ -10,6 +10,7 @@ private struct WindowActionsModifier<Route: WindowRoute, Intent: Sendable & Equa
 
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @State private var registration: WindowNavigator<Route, Intent>.Registration?
 
     func body(content: Content) -> some View {
@@ -17,7 +18,11 @@ private struct WindowActionsModifier<Route: WindowRoute, Intent: Sendable & Equa
             .onAppear {
                 if let registration { navigator.unregister(registration) }
                 registration = navigator.register(
-                    WindowActions(openWindow: openWindow, dismissWindow: dismissWindow)
+                    WindowActions(
+                        openWindow: openWindow,
+                        dismissWindow: dismissWindow,
+                        supportsMultipleWindows: supportsMultipleWindows
+                    )
                 )
             }
             .onDisappear {
@@ -38,11 +43,13 @@ public extension View {
     /// registered most recently and falls back to the earlier ones as
     /// scenes close.
     ///
+    /// Where the scene cannot open more than one window, as on iPhone, the
+    /// navigator reports ``WindowOutcome/unsupported(_:)`` for every step.
+    ///
     /// ```swift
     /// WindowGroup {
     ///     RootView()
     ///         .providingWindowActions(to: coordinator.windows)
-    ///         .onOpenURL { coordinator.open($0) }
     /// }
     /// ```
     func providingWindowActions<Route: WindowRoute, Intent: Sendable & Equatable>(

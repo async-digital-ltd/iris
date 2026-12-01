@@ -12,7 +12,7 @@ import os
 /// environment. Without a navigator, an app calls them from a button and,
 /// separately, from its URL handler: two resolvers that can drift apart.
 /// The navigator holds the actions that a scene registers with
-/// ``SwiftUICore/View/providingWindowActions(to:)``, and the coordinator
+/// `providingWindowActions(to:)`, and the coordinator
 /// calls it from `apply(_:_:)`:
 ///
 /// ```swift
@@ -34,9 +34,11 @@ import os
 /// that has not happened yet, and ``perform(_:baton:)`` reports
 /// ``WindowOutcome/cancelled(_:)`` for it.
 ///
-/// A step that arrives while no actions are registered is never dropped
-/// silently. ``perform(_:baton:)`` returns ``WindowOutcome/noOpener(_:)``,
-/// stores it in ``lastOutcome`` and logs it.
+/// A step that cannot be performed is never dropped silently. When no
+/// actions are registered, ``perform(_:baton:)`` returns
+/// ``WindowOutcome/noOpener(_:)``; when the registered scene cannot open
+/// more than one window, it returns ``WindowOutcome/unsupported(_:)``. Either
+/// way it stores the outcome in ``lastOutcome`` and logs it.
 @Observable
 @MainActor
 public final class WindowNavigator<Route: WindowRoute, Intent: Sendable & Equatable> {
@@ -55,7 +57,8 @@ public final class WindowNavigator<Route: WindowRoute, Intent: Sendable & Equata
 
     /// Registered actions, oldest first. The newest is the one used, so a
     /// scene that closes hands back to the scene registered before it.
-    @ObservationIgnored
+    /// Observed, so a view reading ``hasActions`` updates as scenes come and
+    /// go.
     private var registrations: [(registration: Registration, actions: WindowActions)] = []
 
     @ObservationIgnored
@@ -88,12 +91,10 @@ public final class WindowNavigator<Route: WindowRoute, Intent: Sendable & Equata
     /// Performs a window step through the registered actions.
     ///
     /// For ``WindowStep/open(_:)``, the window is asked to open and the
-    /// baton is then delivered through ``handoffs``, in the same order a
-    /// stack push registers its handoff. ``HandoffRegistry`` is
-    /// `@Observable`, so the window's root view picks the handoff up whether
-    /// it mounts before or after delivery. If the route's window is already
-    /// open with a root view waiting on its handoff, that view receives the
-    /// baton and no fresh handoff is made.
+    /// baton is then delivered through ``handoffs``, where the window's root
+    /// view claims it. For ``WindowStep/dismiss(_:)``, the window is asked
+    /// to close and any baton still waiting in the route's handoff is
+    /// dropped, so a later mount of that window cannot claim a stale link.
     ///
     /// Cancellation is checked once, before anything happens. A step that
     /// has opened its window always delivers its baton.
@@ -107,15 +108,31 @@ public final class WindowNavigator<Route: WindowRoute, Intent: Sendable & Equata
     public func perform(_ step: WindowStep<Route>, baton: Baton<Intent>) async -> WindowOutcome<Route> {
         let outcome = await outcome(of: step, baton: baton)
         lastOutcome = outcome
-        if case .noOpener = outcome {
-            logger.error("No window actions registered; \(String(describing: step), privacy: .public) was not performed")
-        }
+        log(outcome)
         return outcome
+    }
+
+    /// Logs a step that was not performed. Only the step's kind and the
+    /// window's scene id are public; route values can carry user data.
+    private func log(_ outcome: WindowOutcome<Route>) {
+        switch outcome {
+        case .noOpener(let step):
+            let kind = step.kind
+            let window = step.route.window.id
+            logger.error("No window actions: \(kind, privacy: .public) \(window, privacy: .public) not performed")
+        case .unsupported(let step):
+            let kind = step.kind
+            let window = step.route.window.id
+            logger.error("No multiple windows: \(kind, privacy: .public) \(window, privacy: .public) not performed")
+        case .performed, .cancelled:
+            break
+        }
     }
 
     private func outcome(of step: WindowStep<Route>, baton: Baton<Intent>) async -> WindowOutcome<Route> {
         if Task.isCancelled { return .cancelled(step) }
         guard let actions = registrations.last?.actions else { return .noOpener(step) }
+        guard actions.supportsMultipleWindows else { return .unsupported(step) }
 
         switch step {
         case .open(let route):
@@ -124,6 +141,7 @@ public final class WindowNavigator<Route: WindowRoute, Intent: Sendable & Equata
             await Task.waitOneTick()
         case .dismiss(let route):
             actions.dismiss(route.window)
+            handoffs.remove(for: route)
         }
         return .performed(step)
     }
@@ -137,5 +155,15 @@ public final class WindowNavigator<Route: WindowRoute, Intent: Sendable & Equata
         }
         let handoff = handoffs.register(for: route)
         await handoff.deliver(baton)
+    }
+}
+
+private extension WindowStep {
+    /// The step's kind, safe to log in public: it carries no route data.
+    var kind: String {
+        switch self {
+        case .open: "open"
+        case .dismiss: "dismiss"
+        }
     }
 }

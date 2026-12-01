@@ -28,6 +28,12 @@ import SwiftUI
 /// A window route is the key a ``WindowNavigator`` uses for its
 /// ``WindowNavigator/handoffs`` registry, so the opened window's root view
 /// claims the link baton the same way a stack or sheet destination does.
+///
+/// Each route must identify one window. A `WindowGroup(id:)` opened by id
+/// alone makes a new window on every open, and every one of those windows
+/// reads the same handoff, so a baton can reach a window that was already
+/// open rather than the new one. Use a `Window` scene for an id-only route,
+/// or give the route a value that tells its windows apart.
 public protocol WindowRoute: Hashable, Sendable {
     /// The window id, and the value if the window is opened with one.
     var window: WindowRequest { get }
@@ -130,9 +136,18 @@ public enum WindowOutcome<Route: WindowRoute>: Sendable, Hashable {
 
     /// No window actions were registered, so the step was not performed.
     ///
-    /// Attach ``SwiftUICore/View/providingWindowActions(to:)`` to a view in
-    /// a scene that is on screen before the link arrives.
+    /// Attach `providingWindowActions(to:)` to a view in a scene that is on
+    /// screen before the link arrives.
     case noOpener(WindowStep<Route>)
+
+    /// The registered window actions come from a scene that cannot open
+    /// more than one window, as on iPhone or in an iPad app without
+    /// multiple-scene support, so the step was not performed.
+    ///
+    /// SwiftUI's `openWindow` does nothing there. Show the destination
+    /// inside the current window instead, for example as a stack or sheet
+    /// route.
+    case unsupported(WindowStep<Route>)
 
     /// The task running the step was cancelled before the step was
     /// performed, usually because a newer link superseded it.
@@ -142,27 +157,45 @@ public enum WindowOutcome<Route: WindowRoute>: Sendable, Hashable {
 /// The open and dismiss actions a ``WindowNavigator`` calls.
 ///
 /// SwiftUI only exposes `openWindow` and `dismissWindow` through a view's
-/// environment. ``SwiftUICore/View/providingWindowActions(to:)`` builds
-/// this value from them and registers it. Tests build it from closures
-/// that record each request, so no scene is needed.
+/// environment. `providingWindowActions(to:)` builds this value from them
+/// and registers it. Tests build it from closures that record each
+/// request, so no scene is needed.
 @MainActor
 public struct WindowActions {
     let open: @MainActor (WindowRequest) -> Void
     let dismiss: @MainActor (WindowRequest) -> Void
 
+    /// Whether the scene can open more than one window. When it cannot,
+    /// the navigator reports ``WindowOutcome/unsupported(_:)`` and calls
+    /// neither action.
+    let supportsMultipleWindows: Bool
+
     /// Window actions backed by closures. Use this in tests to record the
     /// requests the navigator makes.
+    ///
+    /// - Parameter supportsMultipleWindows: Pass `false` to stand in for a
+    ///   scene that cannot open more than one window, such as on iPhone.
     public init(
         open: @escaping @MainActor (WindowRequest) -> Void,
-        dismiss: @escaping @MainActor (WindowRequest) -> Void
+        dismiss: @escaping @MainActor (WindowRequest) -> Void,
+        supportsMultipleWindows: Bool = true
     ) {
         self.open = open
         self.dismiss = dismiss
+        self.supportsMultipleWindows = supportsMultipleWindows
     }
 
     /// Window actions backed by SwiftUI's environment actions.
-    public init(openWindow: OpenWindowAction, dismissWindow: DismissWindowAction) {
+    ///
+    /// - Parameter supportsMultipleWindows: The scene's
+    ///   `supportsMultipleWindows` environment value.
+    public init(
+        openWindow: OpenWindowAction,
+        dismissWindow: DismissWindowAction,
+        supportsMultipleWindows: Bool
+    ) {
         self.open = { request in request.open(with: openWindow) }
         self.dismiss = { request in request.dismiss(with: dismissWindow) }
+        self.supportsMultipleWindows = supportsMultipleWindows
     }
 }

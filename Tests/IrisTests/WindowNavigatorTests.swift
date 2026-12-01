@@ -95,6 +95,80 @@ struct WindowNavigatorTests {
         #expect(root.received == [baton])
     }
 
+    @Test func windowStepInSingleWindowSceneIsReportedUnsupported() async {
+        let coordinator = WindowTestCoordinator()
+        let opener = FakeWindowOpener(registeringWith: coordinator.windows, supportsMultipleWindows: false)
+        let id = UUID()
+
+        coordinator.route(baton: Baton(intent: .openNote(id), flow: NavFlow(source: "link")))
+        await coordinator.waitUntilIdle()
+        coordinator.route(baton: Baton(intent: .closeNote(id), flow: NavFlow(source: "tap")))
+        await coordinator.waitUntilIdle()
+
+        #expect(coordinator.outcomes == [
+            .unsupported(.open(.note(id: id))),
+            .unsupported(.dismiss(.note(id: id)))
+        ])
+        #expect(opener.opened.isEmpty)
+        #expect(opener.dismissed.isEmpty)
+        #expect(coordinator.windows.handoffs.handoff(for: .note(id: id)) == nil)
+    }
+
+    @Test func dismissDropsUnclaimedHandoff() async {
+        let coordinator = WindowTestCoordinator()
+        let opener = FakeWindowOpener(registeringWith: coordinator.windows)
+        let id = UUID()
+
+        // The window opens but its root view never claims the baton.
+        coordinator.route(baton: Baton(intent: .openNote(id), flow: NavFlow(source: "link")))
+        await coordinator.waitUntilIdle()
+        #expect(coordinator.windows.handoffs.handoff(for: .note(id: id)) != nil)
+
+        coordinator.route(baton: Baton(intent: .closeNote(id), flow: NavFlow(source: "tap")))
+        await coordinator.waitUntilIdle()
+
+        #expect(opener.dismissed == [WindowRequest(id: "note", value: id)])
+        #expect(coordinator.windows.handoffs.handoff(for: .note(id: id)) == nil)
+    }
+
+    @Test func reopenedWindowClaimsEachBatonOnce() async {
+        let coordinator = WindowTestCoordinator()
+        let opener = FakeWindowOpener(registeringWith: coordinator.windows)
+        let id = UUID()
+        let route = AppWindow.note(id: id)
+        let root = SimulatedRootView(route: route, registry: coordinator.windows.handoffs)
+        let first = Baton(intent: AppIntent.openNote(id), flow: NavFlow(source: "link"))
+        let second = Baton(intent: AppIntent.openNote(id), flow: NavFlow(source: "tap"))
+
+        coordinator.route(baton: first)
+        await coordinator.waitUntilIdle()
+        for _ in 0..<20 { await Task.waitOneTick() }
+        // The window stays open, as SwiftUI reuses it for the same value.
+        coordinator.route(baton: second)
+        await coordinator.waitUntilIdle()
+        for _ in 0..<20 { await Task.waitOneTick() }
+        await root.unmount()
+
+        #expect(opener.opened == [route.window, route.window])
+        #expect(root.received == [first, second])
+    }
+
+    /// The test shown in the Windows article, kept here so it compiles.
+    @Test func articleTestingSnippet() async {
+        let id = UUID()
+        var opened: [WindowRequest] = []
+        let coordinator = WindowTestCoordinator()
+        coordinator.windows.register(WindowActions(
+            open: { opened.append($0) },
+            dismiss: { _ in }
+        ))
+
+        coordinator.route(baton: Baton(intent: .openNote(id), flow: NavFlow(source: "link")))
+        while coordinator.linkSwitcher.isBusy() { await Task.yield() }
+
+        #expect(opened == [WindowRequest(id: "note", value: id)])
+    }
+
     // MARK: - Supporting behaviour
 
     @Test func idOnlyWindowOpensWithIdAndNoValue() async {
@@ -140,7 +214,7 @@ struct WindowNavigatorTests {
         // The window is open and its root view is waiting on its handoff.
         let existing = coordinator.windows.handoffs.register(for: route)
         async let waited: Baton<AppIntent>? = existing.claim()
-        await Task.yield()
+        while await !existing.isWaiting { await Task.yield() }
 
         let baton = Baton(intent: AppIntent.openNote(id), flow: NavFlow(source: "link"))
         await coordinator.windows.perform(.open(route), baton: baton)
@@ -195,166 +269,10 @@ struct WindowNavigatorTests {
         #expect(WindowRequest(id: "kind", value: Kind.draft) != WindowRequest(id: "kind", value: Kind.sent))
         #expect(Set([WindowRequest(id: "note", value: id), WindowRequest(id: "note", value: id)]).count == 1)
     }
-}
 
-// MARK: - Fixtures
-
-private enum Kind: String, Codable, Hashable, Sendable {
-    case draft, sent
-}
-
-private enum AppWindow: WindowRoute {
-    case compose
-    case note(id: UUID)
-
-    var window: WindowRequest {
-        switch self {
-        case .compose: WindowRequest(id: "compose")
-        case .note(let id): WindowRequest(id: "note", value: id)
-        }
-    }
-}
-
-private enum AppIntent: Sendable, Equatable {
-    case compose
-    case openNote(UUID)
-    case closeNote(UUID)
-    case loadThenOpenNote(UUID)
-}
-
-private enum AppEffect: Sendable, Equatable {
-    case window(WindowStep<AppWindow>)
-    case loadThenOpen(AppWindow)
-}
-
-private enum AppRoute: Hashable, Sendable {
-    case detail
-}
-
-private enum AppSheet: Identifiable, Hashable, Sendable {
-    case unused
-    var id: Self { self }
-}
-
-private enum AppFlow: NavigationFlow {
-    typealias Intent = AppIntent
-    typealias Route = AppRoute
-    typealias SheetRoute = AppSheet
-    typealias SideEffect = AppEffect
-
-    static func operations(intent: AppIntent) -> [Step<AppRoute, AppSheet, AppEffect>] {
-        switch intent {
-        case .compose:
-            return [.nav(.dismissSheet), .effect(.window(.open(.compose)))]
-        case .openNote(let id):
-            return [.nav(.dismissSheet), .effect(.window(.open(.note(id: id))))]
-        case .closeNote(let id):
-            return [.effect(.window(.dismiss(.note(id: id))))]
-        case .loadThenOpenNote(let id):
-            return [.effect(.loadThenOpen(.note(id: id)))]
-        }
-    }
-}
-
-private let codec = URLPathRouter<AppIntent>(
-    scheme: "example",
-    routes: [
-        URLRoute(
-            "note/:id",
-            parse: { captures in
-                guard let raw = captures["id"], let id = UUID(uuidString: raw) else { return nil }
-                return .openNote(id)
-            },
-            emit: { intent in
-                if case .openNote(let id) = intent { return URLEmission(id.uuidString) }
-                return nil
-            }
-        )
-    ]
-)
-
-@MainActor
-private final class WindowTestCoordinator: PlumbedCoordinatorBase<AppFlow> {
-    let windows = WindowNavigator<AppWindow, AppIntent>()
-    private(set) var outcomes: [WindowOutcome<AppWindow>] = []
-    private(set) var isLoading = false
-
-    func open(_ url: URL) {
-        guard let intent = codec.parse(url) else { return }
-        route(baton: Baton(intent: intent, flow: NavFlow(source: "link")))
-    }
-
-    override func apply(_ effect: AppEffect, _ baton: Baton<AppIntent>) async {
-        switch effect {
-        case .window(let step):
-            outcomes.append(await windows.perform(step, baton: baton))
-        case .loadThenOpen(let route):
-            isLoading = true
-            try? await Task.sleep(for: .seconds(5))
-            isLoading = false
-            outcomes.append(await windows.perform(.open(route), baton: baton))
-        }
-    }
-
-    func waitUntilIdle() async {
-        while linkSwitcher.isBusy() { await Task.yield() }
-    }
-}
-
-/// Records every request in place of SwiftUI's `openWindow` and
-/// `dismissWindow`.
-@MainActor
-private final class FakeWindowOpener {
-    private(set) var opened: [WindowRequest] = []
-    private(set) var dismissed: [WindowRequest] = []
-    private var registration: WindowNavigator<AppWindow, AppIntent>.Registration?
-    private weak var navigator: WindowNavigator<AppWindow, AppIntent>?
-
-    init(registeringWith navigator: WindowNavigator<AppWindow, AppIntent>) {
-        self.navigator = navigator
-        registration = navigator.register(WindowActions(
-            open: { [weak self] request in self?.opened.append(request) },
-            dismiss: { [weak self] request in self?.dismissed.append(request) }
-        ))
-    }
-
-    func unregister() {
-        if let registration { navigator?.unregister(registration) }
-        registration = nil
-    }
-}
-
-/// Stands in for a window root view carrying
-/// `.onLink(from: registry.handoff(for: route))`: whenever the registry
-/// shows a handoff identity it has not claimed from, it claims from it, as
-/// the view's `.task(id: ObjectIdentifier(handoff))` restarts on re-render.
-///
-/// Claimed handoffs are held strongly, so a freed handoff's address cannot
-/// be reused by a later one and hide it from the identity check.
-@MainActor
-private final class SimulatedRootView {
-    private(set) var received: [Baton<AppIntent>] = []
-    private var task: Task<Void, Never>?
-
-    init(route: AppWindow, registry: HandoffRegistry<AppWindow, AppIntent>) {
-        task = Task { @MainActor [weak self] in
-            var claimed: [Handoff<AppIntent>] = []
-            while !Task.isCancelled {
-                if let handoff = registry.handoff(for: route),
-                   !claimed.contains(where: { $0 === handoff }) {
-                    claimed.append(handoff)
-                    if let baton = await handoff.claim() {
-                        self?.received.append(baton)
-                    }
-                } else {
-                    await Task.yield()
-                }
-            }
-        }
-    }
-
-    func unmount() async {
-        task?.cancel()
-        await task?.value
+    @Test func optionalNilValueIsNotAnIdOnlyRequest() {
+        let request = WindowRequest(id: "note", value: UUID?.none)
+        #expect(request.value != nil)
+        #expect(request != WindowRequest(id: "note"))
     }
 }

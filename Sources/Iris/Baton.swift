@@ -156,6 +156,12 @@ public actor Handoff<Intent: Sendable & Equatable> {
         }
     }
 
+    /// Whether a consumer is suspended in ``claim()`` waiting for a baton.
+    var isWaiting: Bool {
+        if case .waiting = state { return true }
+        return false
+    }
+
     private func cancelWaiter() {
         switch state {
         case .waiting(let cont):
