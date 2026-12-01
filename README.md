@@ -21,6 +21,9 @@ hand-rolling navigation plumbing for each new screen.
 - Latest-wins cancellation so a newer link supersedes one in flight.
 - Hand-off batons let destination views consume the link payload once
   the screen mounts; the registry auto-cleans on `.delivered`.
+- Window routes: a `WindowNavigator` opens and dismisses windows from the
+  coordinator's `apply(_:_:)`, so a tap and a link open the same window
+  on visionOS, macOS and iPadOS.
 
 ## Case studies
 
@@ -35,7 +38,7 @@ the pipeline this package implements.
 
 ## Requirements
 
-- iOS 17+ or macOS 14+
+- iOS 17+, macOS 14+ or visionOS 1+
 - Swift 6.0 / Xcode 16+
 
 ## Installation
@@ -86,6 +89,57 @@ NavigationStack(path: coordinator.nav.pathBinding) {
     // …
 }
 ```
+
+### Windows
+
+A screen that is a window of its own goes through the same coordinator.
+Name each window as a route, carry window steps as a side-effect, and let
+a `WindowNavigator` perform them:
+
+```swift
+// 1. Map each window to its scene id and, optionally, a value.
+enum AppWindow: WindowRoute {
+    case compose
+    case note(id: UUID)
+
+    var window: WindowRequest {
+        switch self {
+        case .compose: WindowRequest(id: "compose")
+        case .note(let id): WindowRequest(id: "note", value: id)
+        }
+    }
+}
+
+// 2. The flow returns window steps as a side-effect.
+enum MyEffect: Sendable, Equatable {
+    case window(WindowStep<AppWindow>)
+}
+// operations(intent:) returns [.effect(.window(.open(.note(id: id))))]
+
+// 3. The coordinator forwards them to its navigator.
+@MainActor @Observable
+final class AppCoordinator: PlumbedCoordinatorBase<MyFlow> {
+    let windows = WindowNavigator<AppWindow, MyIntent>()
+
+    override func apply(_ effect: MyEffect, _ baton: Baton<MyIntent>) async {
+        switch effect {
+        case .window(let step):
+            await windows.perform(step, baton: baton)
+        }
+    }
+}
+
+// 4. The main scene gives the navigator its window actions.
+WindowGroup {
+    RootView()
+        .providingWindowActions(to: coordinator.windows)
+        .onOpenURL { coordinator.open($0) }
+}
+```
+
+A window open with no registered actions returns `.noOpener` and is
+logged, never dropped silently. The DocC article "Windows" covers
+hand-offs to the opened window and testing with a fake opener.
 
 ## Scaffolding skills
 

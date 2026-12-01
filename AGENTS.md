@@ -244,6 +244,18 @@ When a destination view needs the original `Baton` (typically to inspect the int
 
 `HandoffRegistry` auto-cleans the entry once the handoff transitions to `.delivered` (the consumer claimed, or its task cancelled). For sheet destinations, the same pattern applies with `coordinator.sheetHandoffs.handoff(for: route)` instead of `stackHandoffs`.
 
+## Windows
+
+When a destination is a window of its own (visionOS, or multi-window macOS and iPadOS), do not call `openWindow` from views or from `.onOpenURL`. Route it through the coordinator:
+
+1. Conform a window enum to `WindowRoute`, mapping each case to `WindowRequest(id:)` or `WindowRequest(id:value:)` (the value is `Codable & Hashable & Sendable` and matches the `WindowGroup(id:for:)` scene).
+2. Add `case window(WindowStep<AppWindow>)` to the flow's `SideEffect` and return `.effect(.window(.open(route)))` or `.effect(.window(.dismiss(route)))` from `operations(intent:)`.
+3. Give the coordinator `let windows = WindowNavigator<AppWindow, AppIntent>()` and forward the step from `apply(_:_:)` with `await windows.perform(step, baton: baton)`.
+4. Attach `.providingWindowActions(to: coordinator.windows)` to the main scene's root view, so the navigator has the scene's `openWindow` and `dismissWindow` actions.
+5. In the window's root view, claim the baton with `.onLink(from: coordinator.windows.handoffs.handoff(for: route))`.
+
+`perform` returns a `WindowOutcome` (`.performed`, `.noOpener`, `.cancelled`) and stores it in `windows.lastOutcome`. In tests, register `WindowActions(open:dismiss:)` built from recording closures. The DocC article `Windows.md` has the full walkthrough.
+
 ## Multicast subscriptions
 
 If multiple subsystems need to observe link arrivals (the coordinator plus an analytics surface, for instance), wire a `Broadcaster<URLCodec>`. It parses URLs once, wraps them in batons, and yields to all active subscribers. New subscribers receive the last baton by default. Create one broadcaster per app, not per URL: it is an actor designed to be long-lived.
