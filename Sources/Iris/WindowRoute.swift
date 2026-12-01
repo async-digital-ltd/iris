@@ -173,8 +173,11 @@ public struct WindowActions {
     /// Window actions backed by closures. Use this in tests to record the
     /// requests the navigator makes.
     ///
-    /// - Parameter supportsMultipleWindows: Pass `false` to stand in for a
-    ///   scene that cannot open more than one window, such as on iPhone.
+    /// - Parameters:
+    ///   - open: Called with each request to open a window.
+    ///   - dismiss: Called with each request to dismiss a window.
+    ///   - supportsMultipleWindows: Pass `false` to stand in for a scene
+    ///     that cannot open more than one window, such as on iPhone.
     public init(
         open: @escaping @MainActor (WindowRequest) -> Void,
         dismiss: @escaping @MainActor (WindowRequest) -> Void,
@@ -187,8 +190,11 @@ public struct WindowActions {
 
     /// Window actions backed by SwiftUI's environment actions.
     ///
-    /// - Parameter supportsMultipleWindows: The scene's
-    ///   `supportsMultipleWindows` environment value.
+    /// - Parameters:
+    ///   - openWindow: The scene's `openWindow` environment action.
+    ///   - dismissWindow: The scene's `dismissWindow` environment action.
+    ///   - supportsMultipleWindows: The scene's `supportsMultipleWindows`
+    ///     environment value.
     public init(
         openWindow: OpenWindowAction,
         dismissWindow: DismissWindowAction,
