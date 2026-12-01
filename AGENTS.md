@@ -254,7 +254,7 @@ When a destination is a window of its own (visionOS, or multi-window macOS and i
 4. Attach `.providingWindowActions(to: coordinator.windows)` to the main scene's root view, so the navigator has the scene's `openWindow` and `dismissWindow` actions.
 5. In the window's root view, claim the baton with `.onLink(from: coordinator.windows.handoffs.handoff(for: route))`.
 
-`perform` returns a `WindowOutcome` (`.performed`, `.noOpener`, `.cancelled`) and stores it in `windows.lastOutcome`. In tests, register `WindowActions(open:dismiss:)` built from recording closures. The DocC article `Windows.md` has the full walkthrough.
+`perform` returns a `WindowOutcome` (`.performed`, `.noOpener`, `.unsupported` where the scene cannot open more than one window, `.cancelled`) and stores it in `windows.lastOutcome`. A dismiss drops the route's unclaimed handoff. Each window route must identify one window: use a `Window` scene for an id-only route, or a value. In tests, register `WindowActions(open:dismiss:)` built from recording closures. The DocC article `Windows.md` has the full walkthrough.
 
 ## Multicast subscriptions
 

@@ -129,17 +129,23 @@ final class AppCoordinator: PlumbedCoordinatorBase<MyFlow> {
     }
 }
 
-// 4. The main scene gives the navigator its window actions.
+// 4. The main scene gives the navigator its window actions. A link
+//    reaches the coordinator as a baton, the same way a tap does.
 WindowGroup {
     RootView()
         .providingWindowActions(to: coordinator.windows)
-        .onOpenURL { coordinator.open($0) }
+        .onOpenURL { url in
+            let intent = MyURLCodec().parse(url)
+            coordinator.route(baton: Baton(intent: intent, flow: NavFlow(source: "link")))
+        }
 }
 ```
 
-A window open with no registered actions returns `.noOpener` and is
-logged, never dropped silently. The DocC article "Windows" covers
-hand-offs to the opened window and testing with a fake opener.
+A window step that cannot be performed is never dropped silently. With
+no registered actions it returns `.noOpener`; where the scene cannot open
+more than one window, as on iPhone, it returns `.unsupported`. Both are
+logged. The DocC article "Windows" covers hand-offs to the opened window
+and testing with a fake opener.
 
 ## Scaffolding skills
 

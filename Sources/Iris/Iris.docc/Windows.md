@@ -107,7 +107,8 @@ Attach `providingWindowActions(to:)` to the root view of the scene that
 is on screen when links arrive. It registers the scene's `openWindow` and
 `dismissWindow` actions while the view is on screen. If several scenes
 attach it, the navigator uses the most recent registration and falls back
-to earlier ones as scenes close.
+to earlier ones as scenes close. `MyURLCodec` is the app's ``URLParsing``
+codec; see <doc:URLParsing>.
 
 ```swift
 @main
@@ -118,7 +119,10 @@ struct ExampleApp: App {
         WindowGroup {
             RootView()
                 .providingWindowActions(to: coordinator.windows)
-                .onOpenURL { coordinator.open($0) }
+                .onOpenURL { url in
+                    let intent = MyURLCodec().parse(url)
+                    coordinator.route(baton: Baton(intent: intent, flow: NavFlow(source: "link")))
+                }
         }
 
         WindowGroup(id: "note", for: UUID.self) { $id in
@@ -140,8 +144,15 @@ route. When a step opens a window, the navigator delivers the baton into
 the route's handoff, and the window's root view claims it once with
 `onLink(from:consume:)`, exactly as a stack or sheet destination does.
 If the window is already open and its root view is waiting on its
-handoff, that view receives the baton and no fresh handoff is made. See
+handoff, that view receives the baton and no fresh handoff is made. A
+dismiss step drops any baton the window never claimed. See
 <doc:Handoffs>.
+
+Each window route must identify one window. A `WindowGroup(id:)` opened
+by id alone makes a new window on every open, and all of those windows
+read the same handoff, so a baton can reach a window that was already
+open. Use a `Window` scene for an id-only route, or give the route a
+value that tells its windows apart.
 
 ## When a window cannot open
 
@@ -153,17 +164,33 @@ returns a ``WindowOutcome`` and stores it in
 - ``WindowOutcome/noOpener(_:)``: no window actions were registered. The
   navigator also logs an error under the `Iris` subsystem. Check that the
   scene that receives links attaches `providingWindowActions(to:)`.
+- ``WindowOutcome/unsupported(_:)``: the registered scene cannot open more
+  than one window, as on iPhone or in an iPad app without multiple-scene
+  support, where SwiftUI's `openWindow` does nothing. The navigator logs
+  an error. Show the destination inside the current window instead.
 - ``WindowOutcome/cancelled(_:)``: a newer link cancelled the step before
   it ran. Under latest wins, only the newer window opens.
+
+The log names the step's kind and the window's scene id only. Route
+values can carry user data, so they never reach the log.
+
+On a cold launch, SwiftUI can deliver the launch URL before the main
+scene's `onAppear` registers its actions. That step returns
+``WindowOutcome/noOpener(_:)``. If the app must not lose it, check
+``WindowNavigator/lastOutcome`` once the scene is on screen and route the
+link again.
 
 ## Testing
 
 Register ``WindowActions`` built from closures in place of SwiftUI's
-actions, and assert on the requests they receive. No scene is needed:
+actions, and assert on the requests they receive. No scene is needed.
+A tap and a link both reach the coordinator as a baton, so the test
+routes one directly, then waits until the coordinator is idle:
 
 ```swift
 @MainActor
-@Test func tapAndLinkOpenTheSameWindow() async throws {
+@Test func noteIntentOpensTheNoteWindow() async {
+    let id = UUID()
     var opened: [WindowRequest] = []
     let coordinator = AppCoordinator()
     coordinator.windows.register(WindowActions(
@@ -171,11 +198,15 @@ actions, and assert on the requests they receive. No scene is needed:
         dismiss: { _ in }
     ))
 
-    coordinator.open(try #require(URL(string: "example://note/\(id)")))
-    // Wait for the coordinator to finish, then:
+    coordinator.route(baton: Baton(intent: .openNote(id), flow: NavFlow(source: "link")))
+    while coordinator.linkSwitcher.isBusy() { await Task.yield() }
+
     #expect(opened == [WindowRequest(id: "note", value: id)])
 }
 ```
+
+Pass `supportsMultipleWindows: false` to the closure initialiser to test
+how the app handles ``WindowOutcome/unsupported(_:)``.
 
 Two ``WindowRequest`` values are equal when their ids and values are
 equal, so the requests from a tap and from a link can be compared
