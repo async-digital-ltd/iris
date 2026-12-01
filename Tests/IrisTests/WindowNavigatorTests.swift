@@ -328,6 +328,9 @@ private final class FakeWindowOpener {
 /// `.onLink(from: registry.handoff(for: route))`: whenever the registry
 /// shows a handoff identity it has not claimed from, it claims from it, as
 /// the view's `.task(id: ObjectIdentifier(handoff))` restarts on re-render.
+///
+/// Claimed handoffs are held strongly, so a freed handoff's address cannot
+/// be reused by a later one and hide it from the identity check.
 @MainActor
 private final class SimulatedRootView {
     private(set) var received: [Baton<AppIntent>] = []
@@ -335,10 +338,11 @@ private final class SimulatedRootView {
 
     init(route: AppWindow, registry: HandoffRegistry<AppWindow, AppIntent>) {
         task = Task { @MainActor [weak self] in
-            var claimed: Set<ObjectIdentifier> = []
+            var claimed: [Handoff<AppIntent>] = []
             while !Task.isCancelled {
                 if let handoff = registry.handoff(for: route),
-                   claimed.insert(ObjectIdentifier(handoff)).inserted {
+                   !claimed.contains(where: { $0 === handoff }) {
+                    claimed.append(handoff)
                     if let baton = await handoff.claim() {
                         self?.received.append(baton)
                     }
