@@ -34,6 +34,10 @@ Each stage owns one responsibility:
 See <doc:URLParsing>, <doc:NavigationFlows>, <doc:Coordinators>, and
 <doc:Handoffs> for the conceptual walkthrough of each stage.
 
+A screen that is a window of its own, as on visionOS, goes through the
+same coordinator: a ``WindowNavigator`` opens and dismisses windows from
+`apply(_:_:)`, so a tap and a link open the same window. See <doc:Windows>.
+
 ## Topics
 
 ### Essentials
@@ -42,6 +46,7 @@ See <doc:URLParsing>, <doc:NavigationFlows>, <doc:Coordinators>, and
 - <doc:NavigationFlows>
 - <doc:Coordinators>
 - <doc:Handoffs>
+- <doc:Windows>
 
 ### URL parsing
 
@@ -80,6 +85,15 @@ See <doc:URLParsing>, <doc:NavigationFlows>, <doc:Coordinators>, and
 - ``Handoff``
 - ``HandoffRegistry``
 - ``Broadcaster``
+
+### Windows
+
+- ``WindowRoute``
+- ``WindowRequest``
+- ``WindowStep``
+- ``WindowNavigator``
+- ``WindowOutcome``
+- ``WindowActions``
 
 ### Timing
 
